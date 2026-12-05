@@ -1,0 +1,26 @@
+
+# Python files
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+
+# API keys and secrets
+.env
+.streamlit/secrets.toml
+
+# Database files
+*.db
+*.sqlite
+*.sqlite3
+
+# PDF files
+*.pdf
+
+# RAG database
+tejtu_rag_local_db/
+tejtu_rag_db/
+tmp/
+
+# Editor settings
+.vscode/
