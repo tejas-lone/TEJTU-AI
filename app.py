@@ -1,13 +1,42 @@
 
-# ==========================================
-# TEJTU AI - Complete Streamlit Application
-# Login + Multi Agent + SQLite + PDF RAG
-# ==========================================
+# ============================================================
+# TEJTU AI - CHATGPT STYLE MULTI-AGENT ASSISTANT
+# Black + Blue | Agno | Groq | SQLite | Local PDF RAG
+# ============================================================
+
 import os
 import streamlit as st
+from dotenv import load_dotenv
 
-if "GROQ_API_KEY" in st.secrets:
-    os.environ["GROQ_API_KEY"] = st.secrets["GROQ_API_KEY"]
+# ============================================================
+# 1. CONFIGURATION
+# ============================================================
+
+st.set_page_config(
+    page_title="TEJTU AI",
+    page_icon="✦",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+load_dotenv()
+
+try:
+    api_key = st.secrets.get("GROQ_API_KEY", "")
+except Exception:
+    api_key = ""
+
+if api_key:
+    os.environ["GROQ_API_KEY"] = api_key
+
+if not os.environ.get("GROQ_API_KEY"):
+    st.error("GROQ_API_KEY not found. Check your .env or Streamlit Secrets.")
+    st.stop()
+
+
+# ============================================================
+# 2. BACKEND IMPORTS
+# ============================================================
 
 from tejtu import ask_agent, AGENTS
 
@@ -18,603 +47,664 @@ from database import (
     clear_messages
 )
 
-from auth import register_user, login_user
+from auth import (
+    register_user,
+    login_user
+)
 
 from rag import (
     upload_pdf,
     get_pdf_context,
-    get_user_documents
-)
-
-
-# ==========================================
-# 1. PAGE CONFIGURATION
-# ==========================================
-
-st.set_page_config(
-    page_title="TEJTU AI",
-    page_icon="🤖",
-    layout="wide",
-    initial_sidebar_state="expanded"
+    get_user_documents,
+    delete_pdf
 )
 
 create_table()
 
 
-# ==========================================
-# 2. SESSION STATE
-# ==========================================
+# ============================================================
+# 3. SESSION STATE
+# ============================================================
 
-if "current_user" not in st.session_state:
-    st.session_state.current_user = None
+defaults = {
+    "current_user": None,
+    "messages": [],
+    "question_count": 0,
+    "show_login": False,
+    "selected_agent": "Auto",
+    "pdf_mode": False,
+    "history_mode": False,
+}
 
-if "messages" not in st.session_state:
+for key, value in defaults.items():
+    if key not in st.session_state:
+        st.session_state[key] = value
+
+
+# ============================================================
+# 4. USER FUNCTIONS
+# ============================================================
+
+def logged_in():
+    return st.session_state.current_user is not None
+
+
+def get_user_id():
+    if logged_in():
+        return st.session_state.current_user["id"]
+    return None
+
+
+def get_username():
+    if logged_in():
+        return st.session_state.current_user["username"]
+    return "Guest"
+
+
+# ============================================================
+# 5. CHAT FUNCTIONS
+# ============================================================
+
+def start_new_chat():
     st.session_state.messages = []
+    st.session_state.history_mode = False
+    st.session_state.pdf_mode = False
 
-if "question_count" not in st.session_state:
-    st.session_state.question_count = 0
+
+def load_chat_history():
+
+    if not logged_in():
+        return
+
+    try:
+        data = get_messages(get_user_id())
+        st.session_state.messages = data or []
+        st.session_state.history_mode = True
+
+    except Exception as error:
+        st.error(f"Could not load chat history: {error}")
 
 
-# ==========================================
-# 3. CUSTOM CSS
-# ==========================================
+def save_chat(role, content):
+
+    if not logged_in():
+        return
+
+    try:
+        save_message(
+            get_user_id(),
+            role,
+            content,
+            st.session_state.selected_agent
+        )
+
+    except Exception as error:
+        st.warning(f"Message could not be saved: {error}")
+
+
+# ============================================================
+# 6. AI RESPONSE FUNCTION
+# ============================================================
+
+def process_question(question):
+
+    question = question.strip()
+
+    if not question:
+        return
+
+    if not logged_in() and st.session_state.question_count >= 5:
+        st.session_state.show_login = True
+        return
+
+    if not logged_in():
+        st.session_state.question_count += 1
+
+    st.session_state.messages.append({
+        "role": "user",
+        "content": question
+    })
+
+    save_chat("user", question)
+
+    final_question = question
+
+    # PDF KNOWLEDGE
+
+    if st.session_state.pdf_mode:
+
+        if not logged_in():
+            st.session_state.messages.append({
+                "role": "assistant",
+                "content": "Please login to use your uploaded PDF documents."
+            })
+            return
+
+        try:
+            context = get_pdf_context(
+                question,
+                get_user_id()
+            )
+
+            if context:
+                final_question = (
+                    "Use the following uploaded PDF context "
+                    "to answer the user's question.\n\n"
+                    f"{context}\n\n"
+                    f"User Question: {question}"
+                )
+
+        except Exception as error:
+            st.warning(f"PDF search error: {error}")
+
+    # SELECTED AGENT
+
+    selected_agent = st.session_state.selected_agent
+
+    try:
+        with st.spinner("✦ TEJTU is thinking..."):
+
+            response = ask_agent(
+                final_question,
+                selected_agent
+            )
+
+            response = str(response)
+
+    except Exception as error:
+        response = f"Something went wrong: {error}"
+
+    st.session_state.messages.append({
+        "role": "assistant",
+        "content": response
+    })
+
+    save_chat("assistant", response)
+
+
+# ============================================================
+# 7. CSS - BLACK + BLUE CHATGPT STYLE
+# ============================================================
 
 st.markdown("""
 <style>
+
+/* MAIN APP */
+
 .stApp {
-    background-color: #0e1117;
-    color: white;
+    background: #101827;
+    color: #E8EDF7;
 }
 
-.main-title {
-    font-size: 42px;
-    font-weight: 800;
-    color: #55c2ff;
-    text-align: center;
-    margin-bottom: 0;
+/* MAIN CONTENT */
+
+.block-container {
+    max-width: 1000px;
+    padding-top: 2rem;
+    padding-bottom: 7rem;
 }
 
-.sub-title {
-    text-align: center;
-    color: #aab4c3;
-    font-size: 15px;
-    margin-bottom: 25px;
-}
-
-.welcome-box {
-    background: #192333;
-    padding: 22px;
-    border-radius: 14px;
-    border: 1px solid #31445e;
-    margin-bottom: 20px;
-}
+/* SIDEBAR */
 
 section[data-testid="stSidebar"] {
-    background-color: #111927;
+    background: #080E19;
+    border-right: 1px solid #1A2940;
 }
+
+section[data-testid="stSidebar"] * {
+    color: #DCE6F5;
+}
+
+/* SIDEBAR BUTTONS */
+
+section[data-testid="stSidebar"] .stButton button {
+    background: transparent;
+    color: #DCE6F5;
+    border: none;
+    border-radius: 9px;
+    text-align: left;
+    padding: 10px 12px;
+}
+
+section[data-testid="stSidebar"] .stButton button:hover {
+    background: #17243A;
+    color: #FFFFFF;
+}
+
+/* HEADINGS */
+
+h1, h2, h3 {
+    color: #F5F8FF !important;
+}
+
+/* TEXT */
+
+p, label {
+    color: #C5D2E7;
+}
+
+/* CHAT MESSAGES */
+
+[data-testid="stChatMessage"] {
+    background: transparent;
+    border: none;
+    padding: 14px 5px;
+}
+
+/* CHAT INPUT */
+
+[data-testid="stChatInput"] {
+    background: #17243A !important;
+    border: 1px solid #29466F !important;
+    border-radius: 18px !important;
+}
+
+[data-testid="stChatInput"] textarea {
+    color: #FFFFFF !important;
+}
+
+/* INPUT FIELDS */
+
+.stTextInput input,
+.stTextArea textarea {
+    background: #17243A !important;
+    color: #FFFFFF !important;
+    border: 1px solid #29466F !important;
+    border-radius: 9px !important;
+}
+
+/* BUTTONS */
+
+.stButton button[kind="primary"],
+.stFormSubmitButton button {
+    background: #1769FF !important;
+    color: white !important;
+    border: none !important;
+    border-radius: 9px !important;
+}
+
+/* SELECT BOX */
+
+.stSelectbox div[data-baseweb="select"] {
+    background: #17243A;
+}
+
+/* EXPANDERS */
+
+[data-testid="stExpander"] {
+    background: transparent;
+    border: none;
+}
+
+/* FILE UPLOADER */
+
+[data-testid="stFileUploader"] {
+    background: transparent;
+}
+
+/* DIVIDERS */
+
+hr {
+    border-color: #1A2940 !important;
+}
+
+/* HIDE STREAMLIT FOOTER */
+
+footer {
+    visibility: hidden;
+}
+
+#MainMenu {
+    visibility: hidden;
+}
+
+/* HOME SCREEN ALIGNMENT */
+
+.home-screen {
+    text-align: center;
+    padding-top: 130px;
+    padding-bottom: 35px;
+}
+
+/* MOBILE */
+
+@media(max-width: 768px) {
+
+    .block-container {
+        padding-left: 1rem;
+        padding-right: 1rem;
+    }
+
+    .home-screen {
+        padding-top: 100px;
+    }
+
+}
+
 </style>
 """, unsafe_allow_html=True)
 
 
-# ==========================================
-# 4. LOGIN AND REGISTRATION
-# ==========================================
-
-if st.session_state.current_user is None:
-
-    st.markdown(
-        '<div class="main-title">🤖 TEJTU AI</div>',
-        unsafe_allow_html=True
-    )
-
-    st.markdown(
-        '<div class="sub-title">'
-        'AI AGENT • SMARTER TOGETHER'
-        '</div>',
-        unsafe_allow_html=True
-    )
-
-    st.divider()
-
-    st.markdown(
-        "<h2 style='text-align:center;'>Welcome to TEJTU AI</h2>",
-        unsafe_allow_html=True
-    )
-
-    st.markdown(
-        "<p style='text-align:center;color:#aab4c3;'>"
-        "Login or create your account to continue."
-        "</p>",
-        unsafe_allow_html=True
-    )
-
-    left, center, right = st.columns([1, 2, 1])
-
-    with center:
-
-        login_tab, register_tab = st.tabs(
-            ["🔐 Login", "📝 Register"]
-        )
-
-        with login_tab:
-
-            st.subheader("Login to your account")
-
-            with st.form("login_form"):
-
-                username = st.text_input("Username")
-
-                password = st.text_input(
-                    "Password",
-                    type="password"
-                )
-
-                login_button = st.form_submit_button(
-                    "Login",
-                    use_container_width=True
-                )
-
-                if login_button:
-
-                    if not username or not password:
-                        st.error("Please enter username and password.")
-
-                    else:
-                        user = login_user(username, password)
-
-                        if user:
-
-                            st.session_state.current_user = user
-
-                            st.session_state.messages = get_messages(
-                                user["id"]
-                            )
-
-                            st.session_state.question_count = sum(
-                                1
-                                for message in st.session_state.messages
-                                if message["role"] == "user"
-                            )
-
-                            st.success("Login successful!")
-                            st.rerun()
-
-                        else:
-                            st.error("Invalid username or password.")
-
-        with register_tab:
-
-            st.subheader("Create a new account")
-
-            with st.form("register_form"):
-
-                new_username = st.text_input("Create Username")
-
-                new_password = st.text_input(
-                    "Create Password",
-                    type="password"
-                )
-
-                confirm_password = st.text_input(
-                    "Confirm Password",
-                    type="password"
-                )
-
-                register_button = st.form_submit_button(
-                    "Create Account",
-                    use_container_width=True
-                )
-
-                if register_button:
-
-                    if not new_username or not new_password:
-                        st.error("Please fill in all fields.")
-
-                    elif new_password != confirm_password:
-                        st.error("Passwords do not match.")
-
-                    else:
-                        success, message = register_user(
-                            new_username,
-                            new_password
-                        )
-
-                        if success:
-                            st.success(message)
-                            st.info("Please open the Login tab.")
-
-                        else:
-                            st.error(message)
-
-    st.stop()
-
-
-# ==========================================
-# 5. LOGGED-IN USER
-# ==========================================
-
-current_user = st.session_state.current_user
-user_id = current_user["id"]
-
-if "messages" not in st.session_state:
-    st.session_state.messages = get_messages(user_id)
-
-
-# ==========================================
-# 6. SIDEBAR
-# ==========================================
+# ============================================================
+# 8. SIDEBAR
+# ============================================================
 
 with st.sidebar:
 
-    st.title("🤖 TEJTU AI")
-    st.caption("AI AGENT • SMARTER TOGETHER")
+    st.markdown("""
+    <h2 style="color:#FFFFFF; margin-bottom:0;">
+        ✦ TEJTU <span style="color:#3985FF;">AI</span>
+    </h2>
+
+    <p style="
+        color:#7185A5;
+        font-size:12px;
+        margin-top:3px;
+    ">
+        SMARTER TOGETHER
+    </p>
+    """, unsafe_allow_html=True)
 
     st.divider()
 
-    st.write(f"👤 Welcome, **{current_user['username']}**")
+    # NEW CHAT
 
-    if st.button("🚪 Logout", use_container_width=True):
-
-        st.session_state.current_user = None
-        st.session_state.messages = []
-        st.session_state.question_count = 0
-
+    if st.button("＋  New Chat", use_container_width=True):
+        start_new_chat()
         st.rerun()
 
-    st.divider()
+    # CHAT HISTORY
 
-    # AGENT SETTINGS
+    if logged_in():
 
-    st.subheader("⚙️ Agent Settings")
+        if st.button("◷  Chat History", use_container_width=True):
+            load_chat_history()
+            st.rerun()
 
-    agent_options = ["Auto"] + list(AGENTS.keys())
+    st.markdown("### Your Workspace")
 
-    selected_agent = st.selectbox(
-        "Select Your AI Agent",
-        options=agent_options,
-        index=0
-    )
+    # AGENT SELECTION
 
-    st.info(
-        "Auto: Team handles your question.\n\n"
-        "Individual mode: Selected agent handles your question."
-    )
+    with st.expander("✦  AI Agents", expanded=False):
 
-    st.divider()
+        agent_options = ["Auto"] + list(AGENTS.keys())
 
-    # PDF UPLOAD SECTION
-
-    st.subheader("📚 PDF Knowledge Base")
-
-    with st.form("pdf_upload_form"):
-
-        uploaded_pdf = st.file_uploader(
-            "Upload your PDF",
-            type=["pdf"],
-            help="Upload a text-based PDF document."
+        selected_agent = st.selectbox(
+            "Choose your AI Agent",
+            agent_options,
+            index=(
+                agent_options.index(st.session_state.selected_agent)
+                if st.session_state.selected_agent in agent_options
+                else 0
+            ),
+            key="agent_selector"
         )
 
-        upload_button = st.form_submit_button(
-            "📤 Upload PDF",
-            use_container_width=True
+        st.session_state.selected_agent = selected_agent
+
+        st.caption(
+            "Auto mode automatically selects the appropriate agent."
         )
 
-        if upload_button:
+    # PDF ASSISTANT
 
-            if uploaded_pdf is None:
-                st.warning("Please select a PDF first.")
+    with st.expander("▤  PDF Assistant", expanded=False):
 
-            else:
-                with st.spinner("Processing your PDF..."):
+        if logged_in():
 
-                    try:
+            st.toggle(
+                "Use PDF knowledge",
+                key="pdf_mode"
+            )
+
+            uploaded_pdf = st.file_uploader(
+                "Upload your PDF",
+                type=["pdf"],
+                key="pdf_upload"
+            )
+
+            if uploaded_pdf is not None:
+
+                if st.button(
+                    "Upload PDF",
+                    use_container_width=True
+                ):
+
+                    with st.spinner("Uploading PDF..."):
+
                         success, message = upload_pdf(
                             uploaded_pdf,
-                            user_id
+                            get_user_id()
+                        )
+
+                    if success:
+                        st.success(message)
+                    else:
+                        st.error(message)
+
+            # SHOW UPLOADED DOCUMENTS
+
+            try:
+                documents = get_user_documents(get_user_id())
+
+                if documents:
+
+                    st.markdown("**Your Documents**")
+
+                    selected_document = st.selectbox(
+                        "Select document",
+                        documents,
+                        key="document_selector"
+                    )
+
+                    if st.button(
+                        "Delete Selected PDF",
+                        use_container_width=True
+                    ):
+
+                        success, message = delete_pdf(
+                            selected_document,
+                            get_user_id()
                         )
 
                         if success:
                             st.success(message)
+                            st.rerun()
                         else:
                             st.error(message)
 
-                    except Exception as error:
-                        st.error(f"PDF upload failed: {error}")
+            except Exception as error:
+                st.error(f"Document error: {error}")
 
-    # DISPLAY USER DOCUMENTS
-
-    st.markdown("**📂 Your Uploaded PDFs**")
-
-    user_documents = get_user_documents(user_id)
-
-    if user_documents:
-
-        for document in user_documents:
-            st.caption(f"📄 {document}")
-
-    else:
-        st.caption("No PDFs uploaded yet.")
+        else:
+            st.info("Login to use PDF Assistant.")
 
     st.divider()
 
-    # PDF QUESTION MODE
+    # ACCOUNT
 
-    use_pdf_mode = st.checkbox(
-        "🔎 Ask questions from my PDFs",
-        value=False,
-        key="use_pdf_mode"
-    )
+    if logged_in():
 
-    if use_pdf_mode and not user_documents:
-        st.warning("Upload a PDF before using PDF question mode.")
+        st.markdown("**Account**")
+        st.caption(get_username())
 
-    st.divider()
-
-    # CHAT STATISTICS
-
-    st.subheader("📊 Chat Statistics")
-
-    st.metric(
-        "Questions Asked",
-        st.session_state.question_count
-    )
-
-    st.metric(
-        "Messages",
-        len(st.session_state.messages)
-    )
-
-    st.divider()
-
-    if st.button("🗑️ Clear Chat", use_container_width=True):
-
-        clear_messages(user_id)
-
-        st.session_state.messages = []
-        st.session_state.question_count = 0
-
-        st.rerun()
-
-    st.divider()
-
-    st.caption("TEJTU AI | Intelligent Assistant")
-
-
-# ==========================================
-# 7. MAIN HEADER
-# ==========================================
-
-st.markdown(
-    '<div class="main-title">🤖 TEJTU AI</div>',
-    unsafe_allow_html=True
-)
-
-st.markdown(
-    '<div class="sub-title">'
-    'Your Intelligent Multi-Agent Assistant'
-    '</div>',
-    unsafe_allow_html=True
-)
-
-
-# ==========================================
-# 8. WELCOME SECTION
-# ==========================================
-
-if len(st.session_state.messages) == 0:
-
-    st.markdown("""
-    <div class="welcome-box">
-        <h3>👋 Welcome to TEJTU AI!</h3>
-        <p>
-            Your smart AI assistant powered by multiple specialized agents.
-            Ask questions, learn new things, upload PDFs, research topics,
-            write code, and much more.
-        </p>
-    </div>
-    """, unsafe_allow_html=True)
-
-    st.subheader("🚀 Available AI Agents")
-
-    col1, col2, col3 = st.columns(3)
-
-    with col1:
-        st.markdown("🔍 **Research**")
-        st.caption("Web research and information")
-
-        st.markdown("💻 **Coding**")
-        st.caption("Programming and debugging")
-
-        st.markdown("📚 **Study**")
-        st.caption("Learning and exam preparation")
-
-        st.markdown("🌐 **Language**")
-        st.caption("Translation")
-
-        st.markdown("✉️ **Email**")
-        st.caption("Professional emails")
-
-    with col2:
-        st.markdown("💰 **Finance**")
-        st.caption("Financial information")
-
-        st.markdown("⚖️ **Law**")
-        st.caption("General legal information")
-
-        st.markdown("🏥 **Health**")
-        st.caption("General health information")
-
-        st.markdown("📰 **News**")
-        st.caption("Latest news and events")
-
-    with col3:
-        st.markdown("▶️ **YouTube**")
-        st.caption("YouTube assistance")
-
-        st.markdown("🛍️ **Shopping**")
-        st.caption("Product research")
-
-        st.markdown("🎵 **Lyrics**")
-        st.caption("Original song lyrics")
-
-        st.markdown("✍️ **Creative Writing**")
-        st.caption("Stories, poems and ideas")
-
-
-# ==========================================
-# 9. DISPLAY CHAT HISTORY
-# ==========================================
-
-for message in st.session_state.messages:
-
-    with st.chat_message(message["role"]):
-
-        if message["role"] == "assistant":
-            st.caption(
-                f"Agent: {message.get('agent', 'TEJTU AI')}"
-            )
-
-        st.markdown(message["content"])
-
-
-# ==========================================
-# 10. CHAT INPUT
-# ==========================================
-
-question = st.chat_input("Ask TEJTU AI anything...")
-
-
-# ==========================================
-# 11. PROCESS QUESTION + PDF RAG
-# ==========================================
-
-if question:
-
-    active_agent = selected_agent
-
-    save_message(
-        user_id=user_id,
-        role="user",
-        content=question,
-        agent=active_agent
-    )
-
-    st.session_state.messages.append({
-        "role": "user",
-        "content": question,
-        "agent": active_agent
-    })
-
-    with st.chat_message("user"):
-        st.markdown(question)
-
-    with st.chat_message("assistant"):
-
-        with st.spinner(
-            "🤖 TEJTU is thinking... Please wait"
-        ):
+        if st.button("Clear Chat History", use_container_width=True):
 
             try:
-
-                # PDF QUESTION MODE
-
-                if use_pdf_mode:
-
-                    context = get_pdf_context(
-                        question,
-                        user_id
-                    )
-
-                    if not context:
-
-                        response = (
-                            "I couldn't find relevant information "
-                            "about this question in your uploaded PDFs. "
-                            "Please try another question or upload "
-                            "a relevant document."
-                        )
-
-                    else:
-
-                        pdf_prompt = f"""
-You are TEJTU AI, an intelligent document assistant.
-
-Answer the user's question using ONLY the PDF context below.
-
-Rules:
-1. Use the supplied PDF context as your source.
-2. Do not invent facts that are not in the context.
-3. If the answer is not available in the context, clearly say so.
-4. Explain the answer in simple and clear language.
-5. Do not pretend to have read information that is not supplied.
-
-PDF CONTEXT:
-{context}
-
-USER QUESTION:
-{question}
-
-Provide a helpful answer based on the PDF context.
-"""
-
-                        response = ask_agent(
-                            pdf_prompt,
-                            active_agent
-                        )
-
-                else:
-
-                    # NORMAL MULTI-AGENT MODE
-
-                    response = ask_agent(
-                        question,
-                        active_agent
-                    )
+                clear_messages(get_user_id())
+                st.session_state.messages = []
+                st.session_state.history_mode = False
+                st.success("Chat history cleared.")
+                st.rerun()
 
             except Exception as error:
+                st.error(str(error))
 
-                response = (
-                    "Sorry! Something went wrong while processing "
-                    f"your question.\n\nError: {error}"
+        if st.button("Logout", use_container_width=True):
+
+            st.session_state.current_user = None
+            st.session_state.messages = []
+            st.session_state.question_count = 0
+            st.session_state.pdf_mode = False
+
+            st.rerun()
+
+    else:
+
+        st.markdown("**Guest Account**")
+
+        st.caption(
+            f"Free questions: {st.session_state.question_count}/5"
+        )
+
+        if st.button(
+            "Login / Register",
+            use_container_width=True
+        ):
+            st.session_state.show_login = True
+            st.rerun()
+
+
+# ============================================================
+# 9. LOGIN / REGISTER DIALOG
+# ============================================================
+
+@st.dialog("Welcome to TEJTU AI")
+def login_dialog():
+
+    tab1, tab2 = st.tabs(["Login", "Register"])
+
+    # LOGIN
+
+    with tab1:
+
+        username = st.text_input(
+            "Username",
+            key="login_username"
+        )
+
+        password = st.text_input(
+            "Password",
+            type="password",
+            key="login_password"
+        )
+
+        if st.button(
+            "Login",
+            type="primary",
+            use_container_width=True
+        ):
+
+            result = login_user(username, password)
+
+            if result:
+
+                st.session_state.current_user = result
+
+                st.session_state.messages = get_messages(
+                    result["id"]
                 )
 
-        if use_pdf_mode:
-            agent_label = f"{active_agent} • PDF RAG"
-        else:
-            agent_label = active_agent
+                st.session_state.show_login = False
 
-        st.caption(f"Agent: {agent_label}")
-        st.markdown(response)
+                st.success("Login successful!")
+                st.rerun()
 
-    # SAVE ASSISTANT RESPONSE
+            else:
+                st.error("Invalid username or password.")
 
-    save_message(
-        user_id=user_id,
-        role="assistant",
-        content=response,
-        agent=agent_label
+    # REGISTER
+
+    with tab2:
+
+        username = st.text_input(
+            "Create Username",
+            key="register_username"
+        )
+
+        password = st.text_input(
+            "Create Password",
+            type="password",
+            key="register_password"
+        )
+
+        if st.button(
+            "Create Account",
+            type="primary",
+            use_container_width=True
+        ):
+
+            success, message = register_user(
+                username,
+                password
+            )
+
+            if success:
+                st.success(message)
+                st.info("Now login using your username and password.")
+            else:
+                st.error(message)
+
+
+if st.session_state.show_login:
+    login_dialog()
+
+
+# ============================================================
+# 10. MAIN CHAT SCREEN - FINAL HOME DESIGN
+# ============================================================
+
+if not st.session_state.messages:
+
+    st.markdown(
+        "<div class='home-screen'>",
+        unsafe_allow_html=True
     )
 
-    st.session_state.messages.append({
-        "role": "assistant",
-        "content": response,
-        "agent": agent_label
-    })
+    st.markdown(
+        "# :blue[TEJTU] AI"
+    )
 
-    st.session_state.question_count += 1
+    st.markdown(
+        "## How can I help you today?"
+    )
 
-    st.rerun()
+    st.markdown(
+        "</div>",
+        unsafe_allow_html=True
+    )
+
+else:
+
+    for message in st.session_state.messages:
+
+        role = message.get("role", "assistant")
+        content = message.get("content", "")
+
+        if role not in ["user", "assistant"]:
+            role = "assistant"
+
+        with st.chat_message(role):
+            st.markdown(content)
 
 
-# ==========================================
-# 12. FOOTER
-# ==========================================
+# ============================================================
+# 11. CHAT INPUT
+# ============================================================
 
-st.divider()
+prompt = st.chat_input("Message TEJTU AI...")
 
-st.markdown(
-    "<p style='text-align:center;color:gray;'>"
-    "TEJTU AI • Intelligent Multi-Agent Assistant"
-    "</p>",
-    unsafe_allow_html=True
-)
+if prompt:
+
+    if (
+        not logged_in()
+        and st.session_state.question_count >= 5
+    ):
+
+        st.session_state.show_login = True
+        st.rerun()
+
+    else:
+
+        process_question(prompt)
+        st.rerun()

@@ -8,7 +8,7 @@ from agno.team import Team
 from agno.agent import Agent
 from agno.models.groq import Groq
 
-from agno.tools.websearch import WebSearchTools
+from agno.tools.tavily import TavilyTools
 from agno.tools.yfinance import YFinanceTools
 from agno.tools.youtube import YouTubeTools
 from agno.tools.python import PythonTools
@@ -34,7 +34,7 @@ Research = Agent(
         "You are a web research assistant. Search for reliable information, "
         "answer clearly, and mention when reliable information is unavailable."
     ),
-    tools=[WebSearchTools()]
+    tools=[TavilyTools()]
 )
 
 
@@ -78,7 +78,7 @@ Law = Agent(
         "in simple language. Mention that your response is not a substitute "
         "for advice from a qualified lawyer."
     ),
-    tools=[WebSearchTools()]
+    tools=[TavilyTools()]
 )
 
 
@@ -107,7 +107,7 @@ Helth = Agent(
         "Do not diagnose diseases or prescribe medicines. Encourage users to "
         "consult a qualified medical professional for personal medical advice."
     ),
-    tools=[WebSearchTools()]
+    tools=[TavilyTools()]
 )
 
 
@@ -121,7 +121,7 @@ study = Agent(
         "You are a student learning assistant. Explain topics step by step, "
         "create notes, solve academic questions, and provide examples."
     ),
-    tools=[WebSearchTools()]
+    tools=[TavilyTools()]
 )
 
 
@@ -135,7 +135,7 @@ coding = Agent(
         "You are an expert programming assistant. Write, explain, debug, "
         "and improve code. Provide clear steps and examples."
     ),
-    tools=[PythonTools(), WebSearchTools()]
+    tools=[PythonTools(),TavilyTools()]
 )
 
 
@@ -143,15 +143,27 @@ coding = Agent(
 # 9. SHOPPING AGENT
 # --------------------------
 
+
 shopping = Agent(
     name="Shopping Agent",
     role=(
-        "You help users research products, compare features, prices, and "
-        "reviews. Consider the user's budget and provide source links when available. "
-        "Do not invent prices or product availability."
+        "You are a concise shopping research assistant. "
+        "Compare products based on features, prices, and reviews. "
+        "Use search results carefully. "
+        "Give short and clear answers. "
+        "Include source links when available. "
+        "Never invent prices or product availability."
     ),
-    tools=[WebSearchTools()]
+    tools=[
+        TavilyTools(
+            max_tokens=1500,
+            search_depth="basic",
+            include_answer=False
+        )
+    ]
 )
+
+
 
 
 # --------------------------
@@ -164,7 +176,7 @@ news = Agent(
         "You search for recent news and current events. Prefer reliable sources, "
         "include dates where possible, and distinguish confirmed facts from claims."
     ),
-    tools=[WebSearchTools()]
+    tools=[TavilyTools()]
 )
 
 
