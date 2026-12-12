@@ -1,12 +1,12 @@
 
 # ============================================================
 # TEJTU AI - CHATGPT STYLE MULTI-AGENT ASSISTANT
-# Black + Blue | Agno | Groq | SQLite | Local PDF RAG
 # ============================================================
 
 import os
 import streamlit as st
 from dotenv import load_dotenv
+
 
 # ============================================================
 # 1. CONFIGURATION
@@ -29,8 +29,23 @@ except Exception:
 if api_key:
     os.environ["GROQ_API_KEY"] = api_key
 
+
+# TAVILY API KEY
+
+try:
+    tavily_key = st.secrets.get("TAVILY_API_KEY", "")
+except Exception:
+    tavily_key = os.getenv("TAVILY_API_KEY", "")
+
+if tavily_key:
+    os.environ["TAVILY_API_KEY"] = tavily_key
+
+
 if not os.environ.get("GROQ_API_KEY"):
-    st.error("GROQ_API_KEY not found. Check your .env or Streamlit Secrets.")
+    st.error(
+        "GROQ_API_KEY not found. "
+        "Check your .env or Streamlit Secrets."
+    )
     st.stop()
 
 
@@ -77,6 +92,7 @@ defaults = {
 }
 
 for key, value in defaults.items():
+
     if key not in st.session_state:
         st.session_state[key] = value
 
@@ -86,18 +102,23 @@ for key, value in defaults.items():
 # ============================================================
 
 def logged_in():
+
     return st.session_state.current_user is not None
 
 
 def get_user_id():
+
     if logged_in():
         return st.session_state.current_user["id"]
+
     return None
 
 
 def get_username():
+
     if logged_in():
         return st.session_state.current_user["username"]
+
     return "Guest"
 
 
@@ -106,8 +127,11 @@ def get_username():
 # ============================================================
 
 def start_new_chat():
+
     st.session_state.messages = []
+
     st.session_state.history_mode = False
+
     st.session_state.pdf_mode = False
 
 
@@ -117,11 +141,15 @@ def load_chat_history():
         return
 
     try:
+
         data = get_messages(get_user_id())
+
         st.session_state.messages = data or []
+
         st.session_state.history_mode = True
 
     except Exception as error:
+
         st.error(f"Could not load chat history: {error}")
 
 
@@ -131,6 +159,7 @@ def save_chat(role, content):
         return
 
     try:
+
         save_message(
             get_user_id(),
             role,
@@ -139,11 +168,14 @@ def save_chat(role, content):
         )
 
     except Exception as error:
-        st.warning(f"Message could not be saved: {error}")
+
+        st.warning(
+            f"Message could not be saved: {error}"
+        )
 
 
 # ============================================================
-# 6. AI RESPONSE FUNCTION
+# 6. AI RESPONSE FUNCTION - CONVERSATION MEMORY
 # ============================================================
 
 def process_question(question):
@@ -153,12 +185,31 @@ def process_question(question):
     if not question:
         return
 
-    if not logged_in() and st.session_state.question_count >= 5:
+    # GUEST QUESTION LIMIT
+
+    if (
+        not logged_in()
+        and st.session_state.question_count >= 5
+    ):
+
         st.session_state.show_login = True
+
         return
 
     if not logged_in():
+
         st.session_state.question_count += 1
+
+
+    # GET PREVIOUS CONVERSATION
+    # Current question is not included in history.
+
+    conversation_history = (
+        st.session_state.messages[-8:].copy()
+    )
+
+
+    # SAVE CURRENT USER MESSAGE
 
     st.session_state.messages.append({
         "role": "user",
@@ -167,26 +218,37 @@ def process_question(question):
 
     save_chat("user", question)
 
+
     final_question = question
 
+
+    # ========================================================
     # PDF KNOWLEDGE
+    # ========================================================
 
     if st.session_state.pdf_mode:
 
         if not logged_in():
+
             st.session_state.messages.append({
                 "role": "assistant",
-                "content": "Please login to use your uploaded PDF documents."
+                "content": (
+                    "Please login to use your uploaded "
+                    "PDF documents."
+                )
             })
+
             return
 
         try:
+
             context = get_pdf_context(
                 question,
                 get_user_id()
             )
 
             if context:
+
                 final_question = (
                     "Use the following uploaded PDF context "
                     "to answer the user's question.\n\n"
@@ -195,24 +257,45 @@ def process_question(question):
                 )
 
         except Exception as error:
-            st.warning(f"PDF search error: {error}")
 
+            st.warning(
+                f"PDF search error: {error}"
+            )
+
+
+    # ========================================================
     # SELECTED AGENT
+    # ========================================================
 
     selected_agent = st.session_state.selected_agent
 
+
+    # ========================================================
+    # GET AI RESPONSE
+    # ========================================================
+
     try:
+
         with st.spinner("✦ TEJTU is thinking..."):
 
             response = ask_agent(
                 final_question,
-                selected_agent
+                selected_agent,
+                conversation_history=conversation_history
             )
 
             response = str(response)
 
     except Exception as error:
-        response = f"Something went wrong: {error}"
+
+        response = (
+            f"Something went wrong: {error}"
+        )
+
+
+    # ========================================================
+    # SAVE ASSISTANT RESPONSE
+    # ========================================================
 
     st.session_state.messages.append({
         "role": "assistant",
@@ -236,6 +319,7 @@ st.markdown("""
     color: #E8EDF7;
 }
 
+
 /* MAIN CONTENT */
 
 .block-container {
@@ -243,6 +327,7 @@ st.markdown("""
     padding-top: 2rem;
     padding-bottom: 7rem;
 }
+
 
 /* SIDEBAR */
 
@@ -254,6 +339,7 @@ section[data-testid="stSidebar"] {
 section[data-testid="stSidebar"] * {
     color: #DCE6F5;
 }
+
 
 /* SIDEBAR BUTTONS */
 
@@ -271,17 +357,20 @@ section[data-testid="stSidebar"] .stButton button:hover {
     color: #FFFFFF;
 }
 
+
 /* HEADINGS */
 
 h1, h2, h3 {
     color: #F5F8FF !important;
 }
 
+
 /* TEXT */
 
 p, label {
     color: #C5D2E7;
 }
+
 
 /* CHAT MESSAGES */
 
@@ -290,6 +379,7 @@ p, label {
     border: none;
     padding: 14px 5px;
 }
+
 
 /* CHAT INPUT */
 
@@ -303,6 +393,7 @@ p, label {
     color: #FFFFFF !important;
 }
 
+
 /* INPUT FIELDS */
 
 .stTextInput input,
@@ -312,6 +403,7 @@ p, label {
     border: 1px solid #29466F !important;
     border-radius: 9px !important;
 }
+
 
 /* BUTTONS */
 
@@ -323,11 +415,13 @@ p, label {
     border-radius: 9px !important;
 }
 
+
 /* SELECT BOX */
 
 .stSelectbox div[data-baseweb="select"] {
     background: #17243A;
 }
+
 
 /* EXPANDERS */
 
@@ -336,17 +430,20 @@ p, label {
     border: none;
 }
 
+
 /* FILE UPLOADER */
 
 [data-testid="stFileUploader"] {
     background: transparent;
 }
 
+
 /* DIVIDERS */
 
 hr {
     border-color: #1A2940 !important;
 }
+
 
 /* HIDE STREAMLIT FOOTER */
 
@@ -358,6 +455,7 @@ footer {
     visibility: hidden;
 }
 
+
 /* HOME SCREEN ALIGNMENT */
 
 .home-screen {
@@ -365,6 +463,7 @@ footer {
     padding-top: 130px;
     padding-bottom: 35px;
 }
+
 
 /* MOBILE */
 
@@ -405,35 +504,59 @@ with st.sidebar:
     </p>
     """, unsafe_allow_html=True)
 
+
     st.divider()
+
 
     # NEW CHAT
 
-    if st.button("＋  New Chat", use_container_width=True):
+    if st.button(
+        "＋  New Chat",
+        use_container_width=True
+    ):
+
         start_new_chat()
+
         st.rerun()
+
 
     # CHAT HISTORY
 
     if logged_in():
 
-        if st.button("◷  Chat History", use_container_width=True):
+        if st.button(
+            "◷  Chat History",
+            use_container_width=True
+        ):
+
             load_chat_history()
+
             st.rerun()
+
 
     st.markdown("### Your Workspace")
 
+
+    # ========================================================
     # AGENT SELECTION
+    # ========================================================
 
-    with st.expander("✦  AI Agents", expanded=False):
+    with st.expander(
+        "✦  AI Agents",
+        expanded=False
+    ):
 
-        agent_options = ["Auto"] + list(AGENTS.keys())
+        agent_options = [
+            "Auto"
+        ] + list(AGENTS.keys())
 
         selected_agent = st.selectbox(
             "Choose your AI Agent",
             agent_options,
             index=(
-                agent_options.index(st.session_state.selected_agent)
+                agent_options.index(
+                    st.session_state.selected_agent
+                )
                 if st.session_state.selected_agent in agent_options
                 else 0
             ),
@@ -443,12 +566,19 @@ with st.sidebar:
         st.session_state.selected_agent = selected_agent
 
         st.caption(
-            "Auto mode automatically selects the appropriate agent."
+            "Auto mode automatically selects "
+            "the appropriate agent."
         )
 
-    # PDF ASSISTANT
 
-    with st.expander("▤  PDF Assistant", expanded=False):
+    # ========================================================
+    # PDF ASSISTANT
+    # ========================================================
+
+    with st.expander(
+        "▤  PDF Assistant",
+        expanded=False
+    ):
 
         if logged_in():
 
@@ -478,14 +608,21 @@ with st.sidebar:
                         )
 
                     if success:
+
                         st.success(message)
+
                     else:
+
                         st.error(message)
+
 
             # SHOW UPLOADED DOCUMENTS
 
             try:
-                documents = get_user_documents(get_user_id())
+
+                documents = get_user_documents(
+                    get_user_id()
+                )
 
                 if documents:
 
@@ -508,44 +645,84 @@ with st.sidebar:
                         )
 
                         if success:
+
                             st.success(message)
+
                             st.rerun()
+
                         else:
+
                             st.error(message)
 
             except Exception as error:
-                st.error(f"Document error: {error}")
+
+                st.error(
+                    f"Document error: {error}"
+                )
 
         else:
-            st.info("Login to use PDF Assistant.")
+
+            st.info(
+                "Login to use PDF Assistant."
+            )
+
 
     st.divider()
 
+
+    # ========================================================
     # ACCOUNT
+    # ========================================================
 
     if logged_in():
 
         st.markdown("**Account**")
+
         st.caption(get_username())
 
-        if st.button("Clear Chat History", use_container_width=True):
+
+        # CLEAR CHAT HISTORY
+
+        if st.button(
+            "Clear Chat History",
+            use_container_width=True
+        ):
 
             try:
+
                 clear_messages(get_user_id())
+
                 st.session_state.messages = []
+
                 st.session_state.history_mode = False
-                st.success("Chat history cleared.")
+
+                st.success(
+                    "Chat history cleared."
+                )
+
                 st.rerun()
 
             except Exception as error:
+
                 st.error(str(error))
 
-        if st.button("Logout", use_container_width=True):
+
+        # LOGOUT
+
+        if st.button(
+            "Logout",
+            use_container_width=True
+        ):
 
             st.session_state.current_user = None
+
             st.session_state.messages = []
+
             st.session_state.question_count = 0
+
             st.session_state.pdf_mode = False
+
+            st.session_state.history_mode = False
 
             st.rerun()
 
@@ -554,14 +731,17 @@ with st.sidebar:
         st.markdown("**Guest Account**")
 
         st.caption(
-            f"Free questions: {st.session_state.question_count}/5"
+            f"Free questions: "
+            f"{st.session_state.question_count}/5"
         )
 
         if st.button(
             "Login / Register",
             use_container_width=True
         ):
+
             st.session_state.show_login = True
+
             st.rerun()
 
 
@@ -572,9 +752,15 @@ with st.sidebar:
 @st.dialog("Welcome to TEJTU AI")
 def login_dialog():
 
-    tab1, tab2 = st.tabs(["Login", "Register"])
+    tab1, tab2 = st.tabs([
+        "Login",
+        "Register"
+    ])
 
+
+    # ========================================================
     # LOGIN
+    # ========================================================
 
     with tab1:
 
@@ -595,7 +781,10 @@ def login_dialog():
             use_container_width=True
         ):
 
-            result = login_user(username, password)
+            result = login_user(
+                username,
+                password
+            )
 
             if result:
 
@@ -605,15 +794,24 @@ def login_dialog():
                     result["id"]
                 )
 
+                st.session_state.history_mode = True
+
                 st.session_state.show_login = False
 
                 st.success("Login successful!")
+
                 st.rerun()
 
             else:
-                st.error("Invalid username or password.")
 
+                st.error(
+                    "Invalid username or password."
+                )
+
+
+    # ========================================================
     # REGISTER
+    # ========================================================
 
     with tab2:
 
@@ -640,18 +838,25 @@ def login_dialog():
             )
 
             if success:
+
                 st.success(message)
-                st.info("Now login using your username and password.")
+
+                st.info(
+                    "Now login using your username and password."
+                )
+
             else:
+
                 st.error(message)
 
 
 if st.session_state.show_login:
+
     login_dialog()
 
 
 # ============================================================
-# 10. MAIN CHAT SCREEN - FINAL HOME DESIGN
+# 10. MAIN CHAT SCREEN
 # ============================================================
 
 if not st.session_state.messages:
@@ -678,13 +883,25 @@ else:
 
     for message in st.session_state.messages:
 
-        role = message.get("role", "assistant")
-        content = message.get("content", "")
+        role = message.get(
+            "role",
+            "assistant"
+        )
 
-        if role not in ["user", "assistant"]:
+        content = message.get(
+            "content",
+            ""
+        )
+
+        if role not in [
+            "user",
+            "assistant"
+        ]:
+
             role = "assistant"
 
         with st.chat_message(role):
+
             st.markdown(content)
 
 
@@ -692,7 +909,9 @@ else:
 # 11. CHAT INPUT
 # ============================================================
 
-prompt = st.chat_input("Message TEJTU AI...")
+prompt = st.chat_input(
+    "Message TEJTU AI..."
+)
 
 if prompt:
 
@@ -702,9 +921,11 @@ if prompt:
     ):
 
         st.session_state.show_login = True
+
         st.rerun()
 
     else:
 
         process_question(prompt)
+
         st.rerun()
